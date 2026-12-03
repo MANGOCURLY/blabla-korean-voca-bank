@@ -2,7 +2,7 @@
    화면의 값과 커밋이 다르면 브라우저가 옛 파일을 캐시한 것이다.
    index.html 의 app.js?v= · firebase-init.js?v= 도 반드시 같은 값으로 함께 올린다.
    URL 이 바뀌어야 브라우저가 캐시를 버리고 새 파일을 받는다. */
-const APP_VERSION = 'v1.12';
+const APP_VERSION = 'v1.13';
 
 const IMG = {
   bad: "images/bad.png",
@@ -209,6 +209,16 @@ const T = {
     siteLink: "blablakorea.fr",
     hangulTest: "Test de niveau de coréen 🇰🇷",
     hangulTestSub: "Sur blablakorea.fr. E-mail demandé. Langue réglable au début du test.",
+    grMenu: "Quiz de grammaire",
+    grMenuSub: "Associer chaque forme à son sens",
+    grMix: "🎲 10 questions au hasard",
+    grMixSub: "Toutes les unités du niveau",
+    grUnitSub: n=>`${n} formes`,
+    grFree: "Mode invité : les résultats ne sont pas enregistrés.",
+    grSaved: "✅ = toutes les formes de l'unité réussies (dernière réponse).",
+    grReview: "À revoir",
+    grAgain: "🔁 Recommencer",
+    grUnits: "Retour aux unités",
     sheetLoadWarn: "Tes mots de cours n'ont pas pu être chargés. Les unités fonctionnent normalement. Rafraîchis la page pour réessayer.",
     saveFailWarn: "Ta progression n'a pas pu être enregistrée. Reste connecté et rafraîchis la page. Si le problème continue, écris-nous.",
     feedbackCopy: "Copier l'adresse",
@@ -396,6 +406,16 @@ const T = {
     siteLink: "blablakorea.fr",
     hangulTest: "Korean level test 🇰🇷",
     hangulTestSub: "On blablakorea.fr. Email required. Language switch at the start.",
+    grMenu: "Grammar quiz",
+    grMenuSub: "Match each form to its meaning",
+    grMix: "🎲 10 random questions",
+    grMixSub: "All units of this level",
+    grUnitSub: n=>`${n} forms`,
+    grFree: "Guest mode: results are not saved.",
+    grSaved: "✅ = every form in the unit answered correctly (last try).",
+    grReview: "To review",
+    grAgain: "🔁 Try again",
+    grUnits: "Back to units",
     sheetLoadWarn: "Your class words could not be loaded. Units still work. Refresh the page to try again.",
     saveFailWarn: "Your progress could not be saved. Stay signed in and refresh the page. If it keeps happening, write to us.",
     feedbackCopy: "Copy the address",
@@ -1214,6 +1234,7 @@ async function restoreProgress(preloadedSnap){
     bank = typeof data?.stats?.points === 'number' ? data.stats.points : 100;
     bankBase = bank;
     starred =new Set(Array.isArray(data?.stats?.starred) ? data.stats.starred.filter(x => typeof x === 'string') : []);
+    grammarProg = readGrammarProg(data?.stats?.gram);
     const prog = data.prog || {};
     studentProg = {
       cur: prog.cur || null,
@@ -1224,6 +1245,7 @@ async function restoreProgress(preloadedSnap){
     bank = 100;
     bankBase = bank;
     starred = new Set();
+    grammarProg = {};
     studentProg = { cur: null, u: {}, lvl: null };
   }
   const curFromDoc = studentProg.cur;
@@ -1586,6 +1608,241 @@ function renderLevelTestResult(){
   $('#ltStart').onclick = () => applyLevelPlacement(s.level, s.unitN);
 }
 
+/* =====================================================================
+   🧩 문법 퀴즈 (형태 → 뜻 4지선다)
+   자료: packs/grammar.json — 유닛은 Programme de grammaire 칸 기준.
+   진도: students/{uid}.stats.gram = { 문법 id: 1(마지막에 맞힘) | 0(마지막에 틀림) }.
+   stats 아래라 Firestore 규칙 변경이 필요 없다 (별표 stats.starred 와 같은 자리).
+   단어 진도(units·prog)와는 섞지 않는다. 퀴즈 한 번 끝날 때 updateDoc 1회.
+   ===================================================================== */
+let grammarCache = null;
+let grammarLevel = 'beg';
+let grammarQuiz = null;
+let grammarProg = {};
+
+function readGrammarProg(raw){
+  const out = {};
+  if(raw && typeof raw === 'object' && !Array.isArray(raw)){
+    for(const [k, v] of Object.entries(raw)) if(v === 0 || v === 1) out[k] = v;
+  }
+  return out;
+}
+
+/* 이번 퀴즈에서 푼 문항만 점 경로로 보낸다 — 다른 기기에서 푼 문법을 덮어쓰지 않게 */
+async function saveGrammarProg(g){
+  if(!g || g.saved) return;
+  const ids = Object.keys(g.results);
+  if(!ids.length) return;
+  g.saved = true;
+  ids.forEach(id => { grammarProg[id] = g.results[id]; });
+  if(!currentUid || progressLocked || isGuest) return;
+  try{
+    if(!studentDocExists){
+      await D().setDoc(studentRef(), newStudentDoc());
+      studentDocExists = true;
+    }
+    const upd = { lastUpdated: D().serverTimestamp() };
+    ids.forEach(id => { upd['stats.gram.' + id] = g.results[id]; });
+    await D().updateDoc(studentRef(), upd);
+  }catch(e){ console.error('문법 진도 저장 실패:', e); }
+}
+
+function grammarDone(items){
+  return items.filter(i => grammarProg[i.id] === 1).length;
+}
+
+async function loadGrammar(){
+  if(grammarCache) return grammarCache;
+  const res = await fetch('packs/grammar.json');
+  if(!res.ok) throw new Error('grammar HTTP ' + res.status);
+  grammarCache = await res.json();
+  return grammarCache;
+}
+
+function grammarLevelItems(lv){
+  return lv.units.flatMap(u => u.items);
+}
+
+/* 오답 보기: 같은 레벨에서 고르되, grp 가 겹치거나 뜻 문구가 같은 항목은 뺀다
+   (-아서/어서 이유·순서처럼 형태가 같거나 뜻이 겹치면 정답이 둘이 된다) */
+function buildGrammarQuestion(it, levelItems, lang){
+  const grp = it.grp || [];
+  const answer = it[lang];
+  const pool = levelItems.filter(o => o !== it
+    && o[lang] !== answer
+    && !(o.grp || []).some(g => grp.includes(g)));
+  const wrong = [];
+  for(const o of shuffle(pool)){
+    if(!wrong.includes(o[lang])) wrong.push(o[lang]);
+    if(wrong.length >= 3) break;
+  }
+  return { it, answer, options: shuffle([answer, ...wrong]) };
+}
+
+async function renderGrammarHome(){
+  document.onkeydown = null;
+  grammarQuiz = null;
+  botnav.classList.add('hidden');
+  let data;
+  try{ data = await loadGrammar(); }
+  catch(e){ console.error('문법 자료 로딩 실패:', e); alert(L.packLoadError); renderHome(); return; }
+  const lang = meaningLang();
+  const lv = data.levels.find(l => l.id === grammarLevel) || data.levels[0];
+  grammarLevel = lv.id;
+  app.innerHTML = backBtn() + topbar() + `
+    <div class="hello">
+      <img src="${IMG.study}" alt="" style="width:70px">
+      <div>
+        <h2>🧩 ${escapeHtml(L.grMenu)}</h2>
+        <div class="sub">${escapeHtml(currentUid && !isGuest ? L.grSaved : L.grFree)}</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;margin:0 2px 16px" id="grLevels"></div>
+    <button class="menu-btn" id="grMixBtn">
+      <span class="emoji">🎲</span>
+      <span class="mtext"><b>${escapeHtml(L.grMix)}</b><span>${escapeHtml(L.grMixSub)}</span></span>
+      <span class="arrow">→</span>
+    </button>
+    <div id="grUnits"></div>`;
+  wireBackBtn();
+  const lvBox = $('#grLevels');
+  data.levels.forEach(l => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn' + (l.id === lv.id ? '' : ' secondary');
+    b.style.cssText = 'flex:1;padding:10px 8px;font-size:.82rem';
+    const li = grammarLevelItems(l);
+    b.textContent = `${l[lang] || l.en} · ${grammarDone(li)}/${li.length}`;
+    b.onclick = () => { grammarLevel = l.id; renderGrammarHome(); };
+    lvBox.appendChild(b);
+  });
+  const all = grammarLevelItems(lv);
+  $('#grMixBtn').onclick = () => startGrammarQuiz(shuffle(all.slice()).slice(0, 10), lv, null);
+  const box = $('#grUnits');
+  lv.units.forEach(u => {
+    const b = document.createElement('button');
+    b.className = 'menu-btn';
+    const done = grammarDone(u.items);
+    const full = done === u.items.length;
+    b.innerHTML = `<span class="emoji">${full ? '✅' : '📗'}</span><span class="mtext"><b></b><span></span></span><span class="badge"></span><span class="arrow">→</span>`;
+    b.querySelector('b').textContent = u.id;
+    b.querySelector('.badge').textContent = `${done}/${u.items.length}`;
+    // 유닛 안 문법 형태를 미리 보여준다 — 수업 진도표와 바로 맞춰 볼 수 있게
+    b.querySelector('.mtext span').textContent = u.items.map(i => i.ko).join(' · ');
+    b.onclick = () => startGrammarQuiz(shuffle(u.items.slice()), lv, u.id);
+    box.appendChild(b);
+  });
+}
+
+function startGrammarQuiz(items, lv, unitId){
+  const lang = meaningLang();
+  const levelItems = grammarLevelItems(lv);
+  grammarQuiz = {
+    lv, unitId, source: items,
+    qs: items.map(it => buildGrammarQuestion(it, levelItems, lang)),
+    i: 0, correct: 0, missed: [], answered: false, results: {}, saved: false
+  };
+  renderGrammarQ();
+}
+
+function renderGrammarQ(){
+  const g = grammarQuiz;
+  if(!g) return;
+  g.answered = false;
+  const q = g.qs[g.i];
+  botnav.classList.add('hidden');
+  app.innerHTML = topbar() + `
+    <div class="quiz-top">
+      <button class="btn ghost" style="width:auto;padding:8px 12px" id="quitBtn">←</button>
+      <div class="progress"><i style="width:${(g.i/g.qs.length)*100}%"></i></div>
+    </div>
+    <div class="q-count">🧩 ${L.qCountQ(g.i + 1, g.qs.length)}</div>
+    <div class="card">
+      <div class="prompt">
+        <div class="plabel">${L.promptKo}</div>
+        <div class="pword kr" id="grPrompt"></div>
+      </div>
+      <div class="options" id="grOptions"></div>
+    </div>
+    <div id="noteSlot"></div>`;
+  $('#grPrompt').textContent = q.it.ko;
+  const optEl = $('#grOptions');
+  q.options.forEach(opt => {
+    const b = document.createElement('button');
+    b.className = 'opt';
+    b.innerHTML = `<span class="mark"></span><span class="kr"></span>`;
+    b.querySelector('.kr').textContent = opt;
+    b.onclick = () => answerGrammar(b, opt, q);
+    optEl.appendChild(b);
+  });
+  // 중간에 나가도 이미 푼 문항은 저장한다
+  $('#quitBtn').onclick = () => { saveGrammarProg(g); renderGrammarHome(); };
+}
+
+function answerGrammar(btn, chosen, q){
+  const g = grammarQuiz;
+  if(!g || g.answered) return;
+  g.answered = true;
+  const correct = chosen === q.answer;
+  app.querySelectorAll('#grOptions .opt').forEach(o => {
+    const t = o.querySelector('.kr').textContent;
+    if(t === q.answer){ o.classList.add('correct'); o.querySelector('.mark').textContent = '✓'; }
+    else if(o === btn){ o.classList.add('wrong'); o.querySelector('.mark').textContent = '✕'; }
+  });
+  if(correct) g.correct++;
+  else g.missed.push(q);
+  g.results[q.it.id] = correct ? 1 : 0;
+  $('#noteSlot').insertAdjacentHTML('beforeend',
+    `<button class="btn next-fixed" id="nextBtn">${L.next}</button>`);
+  $('#nextBtn').onclick = () => {
+    g.i++;
+    if(g.i >= g.qs.length) renderGrammarResult();
+    else renderGrammarQ();
+  };
+}
+
+function renderGrammarResult(){
+  const g = grammarQuiz;
+  if(!g) return;
+  const total = g.qs.length;
+  const ratio = total ? g.correct / total : 0;
+  const img = ratio >= 0.8 ? IMG.money : ratio >= 0.5 ? IMG.excited : IMG.surprised;
+  saveGrammarProg(g);
+  botnav.classList.add('hidden');
+  app.innerHTML = backBtn() + topbar() + `
+    <div class="result">
+      <img src="${img}" alt="">
+      <div class="score">${L.resultScore(g.correct, total)}</div>
+      <div id="grMissed" style="text-align:left;margin:14px auto 18px;max-width:420px"></div>
+      <div class="btn-row" style="flex-direction:column">
+        <button class="btn" id="grAgainBtn">${escapeHtml(L.grAgain)}</button>
+        <button class="btn secondary" id="grUnitsBtn">${escapeHtml(L.grUnits)}</button>
+        <button class="btn secondary" id="homeBtn">${L.home}</button>
+      </div>
+    </div>`;
+  wireBackBtn();
+  // 틀린 문법은 형태와 정답 뜻을 함께 보여준다 (저장은 안 하니 여기서 바로 복습)
+  if(g.missed.length){
+    const box = $('#grMissed');
+    const h = document.createElement('div');
+    h.className = 'section-title';
+    h.textContent = L.grReview;
+    box.appendChild(h);
+    g.missed.forEach(q => {
+      const row = document.createElement('div');
+      row.className = 'card';
+      row.style.cssText = 'padding:10px 14px;margin-bottom:8px';
+      row.innerHTML = `<b class="kr"></b><div style="font-size:.9rem;margin-top:2px"></div>`;
+      row.querySelector('b').textContent = q.it.ko;
+      row.querySelector('div').textContent = q.answer;
+      box.appendChild(row);
+    });
+  }
+  $('#grAgainBtn').onclick = () => startGrammarQuiz(shuffle(g.source.slice()), g.lv, g.unitId);
+  $('#grUnitsBtn').onclick = () => renderGrammarHome();
+  $('#homeBtn').onclick = () => { grammarQuiz = null; renderHome(); };
+}
+
 /* ---------- 세션 배치 커밋
    세션 중에는 메모리 + localStorage 저널에만 쌓고, 종료 시 유닛 1 + students 1 = 쓰기 2회.
    중도 이탈하면 저널이 남아 다음 실행에서 복구된다. */
@@ -1790,6 +2047,7 @@ async function handleLoginSuccess(user){
   dropLearnedCache();
   customWordsLoaded = false;
   studentProg = { cur: null, u: {}, lvl: null };
+  grammarProg = {};
   currentUnitId = null;
   currentPackLevel = null;
   const lang = (invite.lang||'en').toLowerCase();
@@ -1860,6 +2118,7 @@ async function doLogout(){
   currentPackLevel = null;
   currentUnitId = null;
   studentProg = { cur: null, u: {}, lvl: null };
+  grammarProg = {};
   loadedUnits = new Set();
   sheetUnitsLoaded = false;
   dropLearnedCache();
@@ -2410,6 +2669,11 @@ function renderHome(){
       <span class="mtext"><b>${L.quizAll}</b><span>${L.quizAllSub}</span></span>
       <span class="arrow">→</span>
     </button>
+    <button class="menu-btn" id="grammarBtn">
+      <span class="emoji">🧩</span>
+      <span class="mtext"><b>${L.grMenu}</b><span>${L.grMenuSub}</span></span>
+      <span class="arrow">→</span>
+    </button>
     <button class="menu-btn" id="levelTestBtn">
       <span class="emoji">📍</span>
       <span class="mtext"><b>${L.ltRetake}</b><span>${L.ltRetakeSub}</span></span>
@@ -2449,6 +2713,7 @@ function renderHome(){
   $('#reviewBtn').onclick = ()=>startReview('learned');
   $('#wrongBtn').onclick = ()=>renderWrong();
   $('#starBtn').onclick = ()=>renderStarred();
+  $('#grammarBtn').onclick = ()=>renderGrammarHome();
   const ltBtn = $('#levelTestBtn');
   if(ltBtn) ltBtn.onclick = ()=>startLevelTest();
   $('#wordsBtn').onclick = ()=>renderWords();
