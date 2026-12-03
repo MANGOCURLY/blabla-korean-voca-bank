@@ -2,7 +2,7 @@
    화면의 값과 커밋이 다르면 브라우저가 옛 파일을 캐시한 것이다.
    index.html 의 app.js?v= · firebase-init.js?v= 도 반드시 같은 값으로 함께 올린다.
    URL 이 바뀌어야 브라우저가 캐시를 버리고 새 파일을 받는다. */
-const APP_VERSION = 'v1.13';
+const APP_VERSION = 'v1.14';
 
 const IMG = {
   bad: "images/bad.png",
@@ -109,6 +109,7 @@ const T = {
       ["🧠","Appris, mémorisés, maîtrisés","Appris = un mot que tu as réussi au moins une fois. Mémorisé = 3 bonnes réponses de suite (une erreur le fait redescendre). Maîtrisé = 6 bonnes réponses de suite, et il le reste."],
       ["⭐","Mots à revoir","Tu as trouvé la réponse au hasard ? Touche « ☆ À revoir » sous la réponse. Tes mots t'attendent dans « Mots à revoir » sur l'accueil, avec cartes-mémo et quiz."],
       ["🔁","Tes erreurs","Un mot raté revient une fois à la fin du même quiz. Il reste ensuite dans « Mes erreurs » jusqu'à ce que tu le réussisses 3 fois de suite au quiz. Pas de rappel programmé : reviens-y quand tu veux."],
+      ["🧩","Le quiz de grammaire","Une forme grammaticale (ex. -고 있다) s'affiche : choisis son sens. Trois niveaux (débutant, intermédiaire, avancé), par unité ou 10 au hasard. Une unité est cochée ✅ quand toutes ses formes sont réussies (dernière réponse). Pas de wons ici."],
     ],
     switchLang:"English",
     progSection: "Ta progression",
@@ -218,6 +219,7 @@ const T = {
     grSaved: "✅ = toutes les formes de l'unité réussies (dernière réponse).",
     grReview: "À revoir",
     grAgain: "🔁 Recommencer",
+    grRetry: "🎯 Refaire mes erreurs",
     grUnits: "Retour aux unités",
     sheetLoadWarn: "Tes mots de cours n'ont pas pu être chargés. Les unités fonctionnent normalement. Rafraîchis la page pour réessayer.",
     saveFailWarn: "Ta progression n'a pas pu être enregistrée. Reste connecté et rafraîchis la page. Si le problème continue, écris-nous.",
@@ -306,6 +308,7 @@ const T = {
       ["🧠","Learned, memorized, mastered","Learned = a word you've got right at least once. Memorized = 3 correct in a row (a miss sends it back down). Mastered = 6 correct in a row, and it stays mastered."],
       ["⭐","Words to review","Got it right by guessing? Tap \"☆ Save to review\" under the answer. Your saved words wait in \"Words to review\" on the home screen, with flashcards and a quiz."],
       ["🔁","Your mistakes","A word you miss comes back once at the end of the same quiz. It then stays in \"My mistakes\" until you get it right 3 times in a row in a quiz. No scheduled reminders: go back to it whenever you like."],
+      ["🧩","The grammar quiz","A grammar form (e.g. -고 있다) appears: pick its meaning. Three levels (beginner, intermediate, advanced), by unit or 10 at random. A unit gets a ✅ once all its forms are right (latest answer). No wons here."],
     ],
     switchLang:"Français",
     progSection: "Your progress",
@@ -415,6 +418,7 @@ const T = {
     grSaved: "✅ = every form in the unit answered correctly (last try).",
     grReview: "To review",
     grAgain: "🔁 Try again",
+    grRetry: "🎯 Retry my mistakes",
     grUnits: "Back to units",
     sheetLoadWarn: "Your class words could not be loaded. Units still work. Refresh the page to try again.",
     saveFailWarn: "Your progress could not be saved. Stay signed in and refresh the page. If it keeps happening, write to us.",
@@ -1142,7 +1146,7 @@ function unitTitle(id){
 }
 
 /* [reps, correctStreak, gradedCorrect, views, lapses, learnedDay]
-   learnedDay = 처음 채점된 날의 「1970-01-01 이후 일수」. 0 이면 아직 없음.
+   learnedDay = 처음 공부한 날(채점 또는 카드 조회)의 「1970-01-01 이후 일수」. 0 이면 아직 없음.
    옛 문서는 길이 4 라서 c[4]·c[5] 가 undefined 다. |0 이 0 으로 만든다. */
 function cardPayload(w){
   return [w.reps|0, w.correctStreak|0, w.gradedCorrect|0, w.views|0,
@@ -1686,7 +1690,6 @@ async function renderGrammarHome(){
   let data;
   try{ data = await loadGrammar(); }
   catch(e){ console.error('문법 자료 로딩 실패:', e); alert(L.packLoadError); renderHome(); return; }
-  const lang = meaningLang();
   const lv = data.levels.find(l => l.id === grammarLevel) || data.levels[0];
   grammarLevel = lv.id;
   app.innerHTML = backBtn() + topbar() + `
@@ -1710,9 +1713,12 @@ async function renderGrammarHome(){
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'btn' + (l.id === lv.id ? '' : ' secondary');
-    b.style.cssText = 'flex:1;padding:10px 8px;font-size:.82rem';
+    b.style.cssText = 'flex:1;padding:8px 6px;font-size:.82rem;line-height:1.25';
     const li = grammarLevelItems(l);
-    b.textContent = `${l[lang] || l.en} · ${grammarDone(li)}/${li.length}`;
+    // 탭 이름은 화면 언어를 따른다 (뜻 언어 X). 이름과 진도를 두 줄로 — 휴대폰에서 「· /」 로 끊기던 문제
+    b.innerHTML = `<b style="display:block"></b><span style="display:block;font-size:.75rem;opacity:.85"></span>`;
+    b.querySelector('b').textContent = L === T.fr ? l.fr : l.en;
+    b.querySelector('span').textContent = `${grammarDone(li)}/${li.length}`;
     b.onclick = () => { grammarLevel = l.id; renderGrammarHome(); };
     lvBox.appendChild(b);
   });
@@ -1765,7 +1771,20 @@ function renderGrammarQ(){
       <div class="options" id="grOptions"></div>
     </div>
     <div id="noteSlot"></div>`;
-  $('#grPrompt').textContent = q.it.ko;
+  const pEl = $('#grPrompt');
+  // 긴 형태(간접 인용 등)는 휴대폰에서 「-(으)/라고」처럼 형태 중간이 끊겼다.
+  // 공백·「/」 사이 조각을 한 덩어리(nowrap)로 두고, 줄바꿈은 공백과 「/」 뒤에서만 일어나게 한다.
+  q.it.ko.split(/(\s+|\/)/).forEach(part => {
+    if(!part) return;
+    if(/^\s+$/.test(part)){ pEl.appendChild(document.createTextNode(' ')); return; }
+    if(part === '/'){ pEl.appendChild(document.createTextNode('/')); pEl.appendChild(document.createElement('wbr')); return; }
+    const s = document.createElement('span');
+    s.style.whiteSpace = 'nowrap';
+    s.textContent = part;
+    pEl.appendChild(s);
+  });
+  if(q.it.ko.length > 16) pEl.style.fontSize = '1.25rem';
+  else if(q.it.ko.length > 9) pEl.style.fontSize = '1.55rem';
   const optEl = $('#grOptions');
   q.options.forEach(opt => {
     const b = document.createElement('button');
@@ -1815,7 +1834,8 @@ function renderGrammarResult(){
       <div class="score">${L.resultScore(g.correct, total)}</div>
       <div id="grMissed" style="text-align:left;margin:14px auto 18px;max-width:420px"></div>
       <div class="btn-row" style="flex-direction:column">
-        <button class="btn" id="grAgainBtn">${escapeHtml(L.grAgain)}</button>
+        ${g.missed.length ? `<button class="btn" id="grRetryBtn">${escapeHtml(L.grRetry)}</button>` : ''}
+        <button class="btn${g.missed.length ? ' secondary' : ''}" id="grAgainBtn">${escapeHtml(L.grAgain)}</button>
         <button class="btn secondary" id="grUnitsBtn">${escapeHtml(L.grUnits)}</button>
         <button class="btn secondary" id="homeBtn">${L.home}</button>
       </div>
@@ -1838,6 +1858,8 @@ function renderGrammarResult(){
       box.appendChild(row);
     });
   }
+  // 틀린 것만 다시 — 같은 유닛 진도에 그대로 반영된다
+  if(g.missed.length) $('#grRetryBtn').onclick = () => startGrammarQuiz(shuffle(g.missed.map(q => q.it)), g.lv, g.unitId);
   $('#grAgainBtn').onclick = () => startGrammarQuiz(shuffle(g.source.slice()), g.lv, g.unitId);
   $('#grUnitsBtn').onclick = () => renderGrammarHome();
   $('#homeBtn').onclick = () => { grammarQuiz = null; renderHome(); };
@@ -3319,6 +3341,8 @@ function countCardView(w){
   if(!review || review.viewed.has(w.wordId)) return;
   review.viewed.add(w.wordId);
   w.views = (w.views||0) + 1;
+  // 카드로만 본 단어도 「날짜별 단어」에 그날로 묶이게 — 없으면 「이전(날짜 모름)」으로 빠졌다
+  if(!w.learnedDay) w.learnedDay = Math.floor(Date.now() / 86400000);
   journalCard(w);          // 게스트·데모는 currentUid가 없어 저장되지 않는다
 }
 
@@ -3521,7 +3545,12 @@ function renderReview(){
     else renderReviewDone();
   };
   $('#shuffleBtn').onclick = ()=>startReview(r.mode);
-  $('#quitBtn').onclick = ()=>{ commitJournal(); review = null; renderHome(); };
+  // 유닛 화면에서 시작한 카드는 그 유닛으로 돌아간다 (홈으로 가면 유닛을 다시 찾아 들어가야 했다)
+  $('#quitBtn').onclick = ()=>{
+    const backToUnit = r.mode === 'unit' && currentUnitId && unitUnlocked(currentUnitId);
+    commitJournal(); review = null;
+    backToUnit ? renderUnit(currentUnitId) : renderHome();
+  };
 
   // 키보드 지원 (PC): ← → 이동, space/↑↓ 뒤집기
   document.onkeydown = (e)=>{
@@ -3727,7 +3756,12 @@ function renderQuizQuestion(){
     b.onclick = ()=>quizAnswer(b, opt, q);
     optEl.appendChild(b);
   });
-  $('#quitBtn').onclick = ()=>{ commitJournal(); session = null; renderHome(); };
+  // 유닛 화면 「퀴즈」에서 시작했으면 그 유닛으로 돌아간다
+  $('#quitBtn').onclick = ()=>{
+    const backToUnit = session && session.fromUnit && currentUnitId && unitUnlocked(currentUnitId);
+    commitJournal(); session = null;
+    backToUnit ? renderUnit(currentUnitId) : renderHome();
+  };
 }
 
 /* 틀린 문항은 세션 맨 뒤에 한 번만 다시 붙인다 (v3 §3.4-1).
