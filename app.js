@@ -2,7 +2,7 @@
    화면의 값과 커밋이 다르면 브라우저가 옛 파일을 캐시한 것이다.
    index.html 의 app.js?v= · firebase-init.js?v= 도 반드시 같은 값으로 함께 올린다.
    URL 이 바뀌어야 브라우저가 캐시를 버리고 새 파일을 받는다. */
-const APP_VERSION = 'v1.15';
+const APP_VERSION = 'v1.16';
 
 const IMG = {
   bad: "images/bad.png",
@@ -109,7 +109,7 @@ const T = {
       ["🧠","Appris, mémorisés, maîtrisés","Appris = un mot que tu as réussi au moins une fois. Mémorisé = 3 bonnes réponses de suite (une erreur le fait redescendre). Maîtrisé = 6 bonnes réponses de suite, et il le reste."],
       ["⭐","Mots à revoir","Tu as trouvé la réponse au hasard ? Touche « ☆ À revoir » sous la réponse. Tes mots t'attendent dans « Mots à revoir » sur l'accueil, avec cartes-mémo et quiz."],
       ["🔁","Tes erreurs","Un mot raté revient une fois à la fin du même quiz. Il reste ensuite dans « Mes erreurs » jusqu'à ce que tu le réussisses 3 fois de suite au quiz. Pas de rappel programmé : reviens-y quand tu veux."],
-      ["🧩","Le quiz de grammaire","Une forme grammaticale (ex. -고 있다) s'affiche : choisis son sens. Trois niveaux (débutant, intermédiaire, avancé), par unité ou 10 au hasard. Une unité est cochée ✅ quand toutes ses formes sont réussies (dernière réponse). Pas de wons ici."],
+      ["🧩","Le quiz de grammaire","Une forme grammaticale (ex. -고 있다) s'affiche : choisis son sens. Trois niveaux (débutant, intermédiaire, avancé), par unité ou 10 au hasard. Une unité est cochée ✅ quand toutes ses formes sont réussies (dernière réponse). À la fin d'une unité, « Unité suivante » t'emmène directement à la suivante. Touche « ☆ À revoir » sous la réponse pour garder une forme dans « Grammaire à revoir ». Tes erreurs restent dans « Mes erreurs de grammaire » jusqu'à ce que tu les réussisses. Pas de wons ici."],
     ],
     switchLang:"English",
     progSection: "Ta progression",
@@ -226,6 +226,12 @@ const T = {
     grStarTitle: (n)=>`${n} forme${n>1?'s':''} à revoir`,
     grStarEmpty: "Pas encore de forme mise de côté. Pendant un quiz, touche « ☆ À revoir » sous la réponse.",
     grLastUnit: "C'était la dernière unité de ce niveau 🎉",
+    grWrongMenu: "Mes erreurs de grammaire ❌",
+    grWrongSub: "Les formes ratées à ta dernière réponse",
+    grWrongTitle: (n)=>`${n} forme${n>1?'s':''} à retravailler`,
+    grWrongEmpty: "Aucune erreur pour l'instant. Beau travail !",
+    grContinue: (u)=>`Continuer : ${u}`,
+    grContinueSub: "Là où tu t'es arrêté(e)",
     sheetLoadWarn: "Tes mots de cours n'ont pas pu être chargés. Les unités fonctionnent normalement. Rafraîchis la page pour réessayer.",
     saveFailWarn: "Ta progression n'a pas pu être enregistrée. Reste connecté et rafraîchis la page. Si le problème continue, écris-nous.",
     feedbackCopy: "Copier l'adresse",
@@ -313,7 +319,7 @@ const T = {
       ["🧠","Learned, memorized, mastered","Learned = a word you've got right at least once. Memorized = 3 correct in a row (a miss sends it back down). Mastered = 6 correct in a row, and it stays mastered."],
       ["⭐","Words to review","Got it right by guessing? Tap \"☆ Save to review\" under the answer. Your saved words wait in \"Words to review\" on the home screen, with flashcards and a quiz."],
       ["🔁","Your mistakes","A word you miss comes back once at the end of the same quiz. It then stays in \"My mistakes\" until you get it right 3 times in a row in a quiz. No scheduled reminders: go back to it whenever you like."],
-      ["🧩","The grammar quiz","A grammar form (e.g. -고 있다) appears: pick its meaning. Three levels (beginner, intermediate, advanced), by unit or 10 at random. A unit gets a ✅ once all its forms are right (latest answer). No wons here."],
+      ["🧩","The grammar quiz","A grammar form (e.g. -고 있다) appears: pick its meaning. Three levels (beginner, intermediate, advanced), by unit or 10 at random. A unit gets a ✅ once all its forms are right (latest answer). When you finish a unit, \"Next unit\" takes you straight to the next one. Tap \"☆ Save to review\" under the answer to keep a form in \"Grammar to review\". Your mistakes stay in \"My grammar mistakes\" until you get them right. No wons here."],
     ],
     switchLang:"Français",
     progSection: "Your progress",
@@ -430,6 +436,12 @@ const T = {
     grStarTitle: (n)=>`${n} form${n===1?'':'s'} saved`,
     grStarEmpty: "No saved forms yet. In a quiz, tap \"☆ Save to review\" under the answer.",
     grLastUnit: "That was the last unit of this level 🎉",
+    grWrongMenu: "My grammar mistakes ❌",
+    grWrongSub: "Forms you missed on your last try",
+    grWrongTitle: (n)=>`${n} form${n===1?'':'s'} to work on`,
+    grWrongEmpty: "No mistakes right now. Nice work!",
+    grContinue: (u)=>`Continue: ${u}`,
+    grContinueSub: "Pick up where you left off",
     sheetLoadWarn: "Your class words could not be loaded. Units still work. Refresh the page to try again.",
     saveFailWarn: "Your progress could not be saved. Stay signed in and refresh the page. If it keeps happening, write to us.",
     feedbackCopy: "Copy the address",
@@ -1704,18 +1716,41 @@ function grammarStarredItems(){
     .filter(it => grammarStarred.has(it.id));
 }
 
-async function renderGrammarStarred(){
+/* ❌ 문법 내 오답 — 새로 저장하지 않고 stats.gram 의 0(마지막에 틀림)을 그대로 쓴다.
+   다시 풀어 맞히면 1 이 되어 목록에서 저절로 빠진다 (단어 「My mistakes」와 같은 자리) */
+function grammarWrongItems(){
+  return (grammarCache && grammarCache.levels || []).flatMap(grammarLevelItems)
+    .filter(it => grammarProg[it.id] === 0);
+}
+
+/* ▶ 문법 이어하기 — 마지막으로 연 레벨·유닛을 이 기기에 기억한다 (계정별 키, 서버 쓰기 없음) */
+const grammarLastKey = () => 'vocabank_gram_last_' + (currentUid || 'guest');
+let grammarLastRestored = null;   // 어느 계정 기준으로 레벨 탭을 복원했는지 — 계정마다 한 번만
+
+function readGrammarLast(){
+  try{
+    const v = JSON.parse(localStorage.getItem(grammarLastKey()) || 'null');
+    return v && typeof v.lv === 'string' && typeof v.unit === 'string' ? v : null;
+  }catch(e){ return null; }
+}
+
+/* mode: 'star' = ⭐ 다시 볼 문법, 'wrong' = ❌ 내 오답 */
+async function renderGrammarStarred(mode = 'star'){
   document.onkeydown = null;
   grammarQuiz = null;
   botnav.classList.add('hidden');
   try{ await loadGrammar(); }
   catch(e){ console.error('문법 자료 로딩 실패:', e); alert(L.packLoadError); renderHome(); return; }
-  const list = grammarStarredItems();
+  const isWrong = mode === 'wrong';
+  const list = isWrong ? grammarWrongItems() : grammarStarredItems();
+  const sub = isWrong
+    ? (list.length ? L.grWrongTitle(list.length) : L.grWrongEmpty)
+    : (list.length ? L.grStarTitle(list.length) : L.grStarEmpty);
   app.innerHTML = backBtn() + topbar() + `
     <div class="hello">
       <div>
-        <h2>${escapeHtml(L.grStarMenu)}</h2>
-        <div class="sub">${escapeHtml(list.length ? L.grStarTitle(list.length) : L.grStarEmpty)}</div>
+        <h2>${escapeHtml(isWrong ? L.grWrongMenu : L.grStarMenu)}</h2>
+        <div class="sub">${escapeHtml(sub)}</div>
       </div>
     </div>
     ${list.length ? `<button class="menu-btn" id="grStarQuizBtn">
@@ -1737,14 +1772,15 @@ async function renderGrammarStarred(){
     row.className = 'card';
     row.style.cssText = 'padding:10px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px';
     row.innerHTML = `<div style="flex:1;min-width:0"><b class="kr"></b><div class="gr-mean" style="font-size:.9rem;margin-top:2px"></div></div>
-      <button class="btn ghost" style="width:auto;padding:6px 10px" type="button">★</button>`;
+      ${isWrong ? '' : `<button class="btn ghost" style="width:auto;padding:6px 10px" type="button">★</button>`}`;
     row.querySelector('b').textContent = it.ko;
     row.querySelector('.gr-mean').textContent = it[lang];
+    box.appendChild(row);
+    if(isWrong) return;
     const btn = row.querySelector('button');
     btn.title = L.starRemove;
     btn.setAttribute('aria-label', L.starRemove);
     btn.onclick = () => { toggleGrammarStar(it.id); renderGrammarStarred(); };
-    box.appendChild(row);
   });
 }
 
@@ -1771,8 +1807,21 @@ async function renderGrammarHome(){
   let data;
   try{ data = await loadGrammar(); }
   catch(e){ console.error('문법 자료 로딩 실패:', e); alert(L.packLoadError); renderHome(); return; }
+  const last = readGrammarLast();
+  // 앱을 열고 처음 들어올 때만 마지막 레벨 탭으로 — 그 뒤 학생이 고른 탭은 그대로 둔다
+  if(grammarLastRestored !== grammarLastKey()){
+    grammarLastRestored = grammarLastKey();
+    if(last) grammarLevel = last.lv;
+  }
   const lv = data.levels.find(l => l.id === grammarLevel) || data.levels[0];
   grammarLevel = lv.id;
+  // 이어 풀 유닛: 마지막에 연 유닛부터 아직 ✅ 가 아닌 첫 유닛. 이 레벨을 연 적 없거나 다 끝냈으면 없음
+  let contUnit = null;
+  if(last && last.lv === lv.id){
+    const from = Math.max(0, lv.units.findIndex(u => u.id === last.unit));
+    contUnit = lv.units.slice(from).find(u => grammarDone(u.items) < u.items.length) || null;
+  }
+  const wrongN = grammarWrongItems().length;
   app.innerHTML = backBtn() + topbar() + `
     <div class="hello">
       <img src="${IMG.study}" alt="" style="width:70px">
@@ -1787,7 +1836,18 @@ async function renderGrammarHome(){
       ${grammarStarredItems().length ? `<span class="badge">${grammarStarredItems().length}</span>` : ''}
       <span class="arrow">→</span>
     </button>
+    <button class="menu-btn" id="grWrongBtn">
+      <span class="emoji">❌</span>
+      <span class="mtext"><b>${escapeHtml(L.grWrongMenu)}</b><span>${escapeHtml(L.grWrongSub)}</span></span>
+      ${wrongN ? `<span class="badge">${wrongN}</span>` : ''}
+      <span class="arrow">→</span>
+    </button>
     <div style="display:flex;gap:8px;margin:0 2px 16px" id="grLevels"></div>
+    ${contUnit ? `<button class="menu-btn" id="grContBtn">
+      <span class="emoji">▶️</span>
+      <span class="mtext"><b></b><span>${escapeHtml(L.grContinueSub)}</span></span>
+      <span class="arrow">→</span>
+    </button>` : ''}
     <button class="menu-btn" id="grMixBtn">
       <span class="emoji">🎲</span>
       <span class="mtext"><b>${escapeHtml(L.grMix)}</b><span>${escapeHtml(L.grMixSub)}</span></span>
@@ -1795,7 +1855,13 @@ async function renderGrammarHome(){
     </button>
     <div id="grUnits"></div>`;
   wireBackBtn();
-  $('#grStarBtn').onclick = () => renderGrammarStarred();
+  $('#grStarBtn').onclick = () => renderGrammarStarred('star');
+  $('#grWrongBtn').onclick = () => renderGrammarStarred('wrong');
+  if(contUnit){
+    const cb = $('#grContBtn');
+    cb.querySelector('b').textContent = L.grContinue(contUnit.id);
+    cb.onclick = () => startGrammarQuiz(shuffle(contUnit.items.slice()), lv, contUnit.id);
+  }
   const lvBox = $('#grLevels');
   data.levels.forEach(l => {
     const b = document.createElement('button');
@@ -1830,6 +1896,9 @@ async function renderGrammarHome(){
 
 function startGrammarQuiz(items, lv, unitId){
   const lang = meaningLang();
+  if(unitId){
+    try{ localStorage.setItem(grammarLastKey(), JSON.stringify({ lv: lv.id, unit: unitId })); }catch(e){}
+  }
   grammarQuiz = {
     lv, unitId, source: items,
     // 오답 보기는 문항이 속한 레벨에서 (⭐ 목록은 레벨이 섞인다). 한 레벨 퀴즈는 전과 같다
@@ -1939,7 +2008,6 @@ function renderGrammarResult(){
       <img src="${img}" alt="">
       <div class="score">${L.resultScore(g.correct, total)}</div>
       ${isLast ? `<div class="sub" style="margin-top:8px">${escapeHtml(L.grLastUnit)}</div>` : ''}
-      <div id="grMissed" style="text-align:left;margin:14px auto 18px;max-width:420px"></div>
       <div class="btn-row" style="flex-direction:column">
         ${nextUnit ? `<button class="btn" id="grNextUnitBtn"></button>` : ''}
         ${g.missed.length ? `<button class="btn${nextUnit ? ' secondary' : ''}" id="grRetryBtn">${escapeHtml(L.grRetry)}</button>` : ''}
@@ -1947,9 +2015,10 @@ function renderGrammarResult(){
         <button class="btn secondary" id="grUnitsBtn">${escapeHtml(L.grUnits)}</button>
         <button class="btn secondary" id="homeBtn">${L.home}</button>
       </div>
+      <div id="grMissed" style="text-align:left;margin:18px auto 0;max-width:420px"></div>
     </div>`;
   wireBackBtn();
-  // 틀린 문법은 형태와 정답 뜻을 함께 보여준다 (저장은 안 하니 여기서 바로 복습)
+  // 틀린 문법은 형태와 정답 뜻을 함께 보여준다. 버튼 아래에 둔다 — 많이 틀리면 Next unit 이 화면 밖으로 밀렸다
   if(g.missed.length){
     const box = $('#grMissed');
     const h = document.createElement('div');
@@ -3927,7 +3996,9 @@ function renderAnswerCard(w){
   const hasEx = !!(w.example || w.exampleMean);
   const also = alsoMeans(w);
   const slot = $('#noteSlot');
+  // 별표 버튼은 카드 맨 위 — 휴대폰에서 카드 아래에 두면 고정 Continue 버튼 밑(화면 밖)에 숨어 못 찾았다
   slot.innerHTML = `<div class="answer-card">
+    <button class="star-btn" id="acStar" style="margin:0 0 10px"></button>
     <div class="ac-ko kr" id="acKo"></div>
     ${hasMeta ? `<div class="ac-meta">
       ${w.pk ? `<span class="ac-pk kr" id="acPk"></span>` : ``}
@@ -3941,7 +4012,6 @@ function renderAnswerCard(w){
       ${w.example ? `<div class="ac-ex-ko kr" id="acExKo"></div>` : ``}
       ${w.exampleMean ? `<div class="ac-ex-mean" id="acExMean"></div>` : ``}
     </div>` : ``}
-    <button class="star-btn" id="acStar"></button>
   </div>`;
   $('#acKo').textContent = w.ko;
   // 한글 발음은 로마자 토글과 따로 늘 보인다 — 로마자를 끈 학생이 소리를 보는 자리다 (알리손 피드백 ④)
@@ -4066,7 +4136,14 @@ function quizAnswer(btn, chosen, q){
     if(session.i>=session.qs.length) renderResult();
     else if(guestWallDue()) renderGuestWall(()=>renderQuizQuestion());
     else renderQuizQuestion();
+    window.scrollTo(0, 0);   // 아래 별표 때문에 내려간 화면을 새 화면에서는 맨 위부터
   };
+  // 화면이 짧은 휴대폰에서 별표 버튼이 고정 Continue 밑에 가려지면, 보일 만큼만 살짝 올린다
+  const star = $('#acStar'), nb = $('#nextBtn');
+  if(star && nb){
+    const hidden = star.getBoundingClientRect().bottom - nb.getBoundingClientRect().top + 12;
+    if(hidden > 12) window.scrollBy(0, hidden);
+  }
 }
 
 /* 정답/오답 일러스트 오버레이 (단어 퀴즈 전용) */
