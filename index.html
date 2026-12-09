@@ -216,6 +216,9 @@ body{
   width:30px;height:30px;border-radius:999px;font-size:.8rem;font-weight:700;
   background:var(--surface-sunken);border:1px solid var(--border);color:var(--text-muted);
   display:inline-flex;align-items:center;justify-content:center;transition:.15s}
+/* 보이는 크기는 30px 그대로, 누르는 영역만 44px — 휴대폰에서 손가락으로 잘 안 눌렸다 */
+.pron-toggle{position:relative}
+.pron-toggle::after{content:"";position:absolute;inset:-7px}
 .pron-toggle:hover{border-color:var(--accent);color:var(--accent-strong)}
 .pron-toggle.active{background:var(--accent);border-color:var(--accent);color:var(--accent-contrast)}
 
@@ -355,10 +358,10 @@ body{
   <button data-nav="known"><span class="bi">🧠</span><span class="bl">Memorized</span></button>
   <button data-nav="help"><span class="bi">❓</span><span class="bl">Help</span></button>
 </nav>
-<div class="feedback" id="feedback"></div>
+<div class="feedback" id="feedback" role="status" aria-live="polite"></div>
 
-<script type="module" src="firebase-init.js?v=1.16"></script>
+<script type="module" src="firebase-init.js?v=1.17"></script>
 <script src="vendor/html2canvas.min.js"></script>
-<script src="app.js?v=1.16"></script>
+<script src="app.js?v=1.17"></script>
 </body>
 </html>

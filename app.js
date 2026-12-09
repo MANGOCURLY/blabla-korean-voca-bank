@@ -2,7 +2,7 @@
    화면의 값과 커밋이 다르면 브라우저가 옛 파일을 캐시한 것이다.
    index.html 의 app.js?v= · firebase-init.js?v= 도 반드시 같은 값으로 함께 올린다.
    URL 이 바뀌어야 브라우저가 캐시를 버리고 새 파일을 받는다. */
-const APP_VERSION = 'v1.16';
+const APP_VERSION = 'v1.17';
 
 const IMG = {
   bad: "images/bad.png",
@@ -1252,6 +1252,24 @@ function applyPackedUnit(unitId, packed){
   });
 }
 
+/* 저널 복구 전용. loadUnit 이 서버 값을 먼저 메모리에 넣은 뒤에 부른다.
+   reps 가 더 크면(같으면 카드 조회 views 가 더 크면) 저널이 더 최신이다 — 같은 기기에서 저장 못 한 세션.
+   아니면 서버 값을 둔다. 마스터는 되돌아가지 않으므로 합집합. */
+function mergeJournalUnit(unitId, packed){
+  if(!packed) return;
+  const p = packed.p || {};
+  const mastered = new Set(Array.isArray(packed.m) ? packed.m : []);
+  student.words.forEach(w=>{
+    if(unitIdForWord(w) !== unitId) return;
+    const c = p[w.wordId];
+    if(Array.isArray(c)){
+      const jReps = c[0]|0, jViews = c[3]|0;
+      if(jReps > (w.reps|0) || (jReps === (w.reps|0) && jViews > (w.views|0))) applyCard(w, c);
+    }
+    if(mastered.has(w.wordId) && !w.masteredAt) w.masteredAt = true;
+  });
+}
+
 async function restoreProgress(preloadedSnap){
   const snap = preloadedSnap !== undefined ? preloadedSnap : await D().getDoc(studentRef());
   studentDocExists = !!(snap && snap.exists());
@@ -1352,9 +1370,12 @@ function meaningLang(){
   return ((student && student.lang) === 'fr' || L === T.fr) ? 'fr' : 'en';
 }
 
+/* 레벨별 팩 단어 수. 홈 진도 막대의 분모로만 쓴다 — 이것 때문에 홈마다 팩 3개(≈1.5MB)를 받던 것을 없앴다.
+   팩을 한 번 받으면 아래 packWordCount 가 실제 개수를 쓴다. 팩 단어 수를 바꾸면 여기도 같이 고칠 것 */
+const LEVEL_WORD_COUNT = { A: 982, B: 2111, C: 2872 };
 function packWordCount(level){
   const pack = packCache[normalizePackLevel(level)];
-  if(!pack) return 0;
+  if(!pack) return LEVEL_WORD_COUNT[normalizePackLevel(level)] || 0;
   let n = 0;
   (pack.units || []).forEach(u => { n += (u.words || []).length; });
   return n;
@@ -2052,8 +2073,12 @@ function renderGrammarResult(){
    중도 이탈하면 저널이 남아 다음 실행에서 복구된다. */
 const journalKey = () => 'vocabank_journal_' + currentUid;
 
+/* 저널이 바뀔 때마다 1씩 오른다. commitJournal 이 커밋 시작 때 값을 기억해 두고,
+   커밋 도중에 새 답이 쌓였으면(값이 달라졌으면) 대기 목록·저널을 지우지 않는다 — 지우면 그 답이 저장 대상에서 빠진다 */
+let journalSeq = 0;
 function journalCard(w){
   if(!currentUid || progressLocked) return;
+  journalSeq++;
   const unitId = unitIdForWord(w);
   pendingUnits.add(unitId);
   try{
@@ -2068,6 +2093,7 @@ function journalCard(w){
 async function commitJournal(){
   if(!currentUid || progressLocked || pendingUnits.size === 0) return;
   const units = [...pendingUnits];
+  const seq = journalSeq;
   units.forEach(id=>{ studentProg.u[id] = seenCountForUnit(id); });
   studentProg.cur = packCur();
   const points = bank;
@@ -2088,8 +2114,16 @@ async function commitJournal(){
   try{
     await batch.commit();
     bankBase = points;
-    pendingUnits.clear();
-    localStorage.removeItem(journalKey());
+    if(seq === journalSeq){
+      pendingUnits.clear();
+      localStorage.removeItem(journalKey());
+    } else {
+      // 남긴 저널의 base 를 방금 서버에 쓴 값으로 — 안 그러면 복구 때 이번에 저장한 원 증감을 한 번 더 더한다
+      try{
+        const j = JSON.parse(localStorage.getItem(journalKey()) || 'null');
+        if(j){ j.base = points; localStorage.setItem(journalKey(), JSON.stringify(j)); }
+      }catch(e){}
+    }
     saveFailed = false;
   }catch(e){
     saveFailed = true;
@@ -2119,11 +2153,14 @@ async function recoverJournal(){
   }
   if(hasUnits){
     if(saved.units.custom) await ensureCustomWords();
-    Object.entries(saved.units).forEach(([unitId, packed])=>{
-      applyPackedUnit(unitId, packed);
+    // 저널은 「그 기기에서 마지막으로 본 값」이다. 다른 기기에서 더 공부했으면 서버가 더 앞서 있으므로
+    // 서버 유닛 문서를 먼저 읽고 단어별로 진도가 앞선 쪽만 쓴다. 저널을 그대로 덮으면 진도가 뒤로 간다.
+    // 읽기가 실패하면 여기서 던진다 → handleLoginSuccess 가 저장을 잠그고, 저널은 다음 로그인 때 다시 쓴다.
+    for(const [unitId, packed] of Object.entries(saved.units)){
+      await loadUnit(unitId);
+      mergeJournalUnit(unitId, packed);
       pendingUnits.add(unitId);
-      loadedUnits.add(unitId);
-    });
+    }
   } else if(hasOldCards){
     await ensureCustomWords();
     student.words.forEach(w=>{
@@ -2137,6 +2174,13 @@ async function recoverJournal(){
   if(saved.cur) currentUnitId = saved.cur;
   await commitJournal();
 }
+
+/* 휴대폰에서 앱을 스와이프로 닫거나 다른 앱으로 가면 결과 화면까지 안 간다.
+   그때까지 푼 문항은 그 기기 저널에만 남아, 다른 기기에서는 안 보이고 나중에 옛 값으로 돌아올 수 있었다.
+   화면이 가려지는 순간 쌓인 저널을 커밋한다. 쌓인 게 없거나 게스트·잠금이면 commitJournal 이 바로 돌아간다. */
+document.addEventListener('visibilitychange', ()=>{
+  if(document.visibilityState === 'hidden') commitJournal();
+});
 
 /* ---------- 개인 단어 (v3 §2.5) ----------
    단어 1개 추가/수정/삭제/순서변경이 90,000 B → 약 150 B. */
@@ -2937,11 +2981,10 @@ function renderHome(){
     if(el) el.textContent = String(list.length);
     fillProgBars(list);
   };
-  const packsReady = Promise.all(['A','B','C'].map(lv => loadPack(lv).catch(()=>null)));
   if(learnedCache){
-    packsReady.then(()=>paintProg(learnedCache)).catch(()=>{});
+    paintProg(learnedCache);
   } else {
-    Promise.all([buildLearnedCache(), packsReady]).then(([list])=>{
+    buildLearnedCache().then(list=>{
       paintProg(list);
     }).catch(e=>console.error(e));
   }
