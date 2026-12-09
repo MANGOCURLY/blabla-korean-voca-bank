@@ -2,7 +2,7 @@
    화면의 값과 커밋이 다르면 브라우저가 옛 파일을 캐시한 것이다.
    index.html 의 app.js?v= · firebase-init.js?v= 도 반드시 같은 값으로 함께 올린다.
    URL 이 바뀌어야 브라우저가 캐시를 버리고 새 파일을 받는다. */
-const APP_VERSION = 'v1.17';
+const APP_VERSION = 'v1.18';
 
 const IMG = {
   bad: "images/bad.png",
@@ -75,6 +75,8 @@ const T = {
     starMenu: "Mots à revoir ⭐", starSub: "Les mots que tu as mis de côté",
     starTitle: (n)=>`${n} mot${n>1?'s':''} à revoir`,
     starEmpty: "Pas encore de mot mis de côté. Pendant un quiz, touche « ☆ À revoir » sous la réponse.",
+    starOtherLevel: (n, lv)=>`Tu as ${n} mot${n>1?'s':''} mis de côté au niveau ${lv}.`,
+    starGoLevel: (lv)=>`Voir le niveau ${lv}`,
     starRemove: "Retirer de la liste",
     /* 🃏 cartes-mémo */
     reviewTitle: "Cartes-mémo",
@@ -285,6 +287,8 @@ const T = {
     starMenu: "Words to review ⭐", starSub: "Words you saved in quizzes",
     starTitle: (n)=>`${n} word${n===1?'':'s'} saved`,
     starEmpty: "No saved words yet. In a quiz, tap \"☆ Save to review\" under the answer.",
+    starOtherLevel: (n, lv)=>`You have ${n} saved word${n===1?'':'s'} in ${lv}.`,
+    starGoLevel: (lv)=>`Go to ${lv}`,
     starRemove: "Remove from list",
     /* 🃏 flashcards */
     reviewTitle: "Flashcards",
@@ -533,6 +537,7 @@ let bank = 0;
 let bankBase = 0;            // 서버에 마지막으로 읽거나 쓴 points. 저널 복구 때 그 세션의 증감만 더하려고 둔다
 let starred = new Set();     // ⭐ 다시 볼 단어 (wordId). students.stats.starred 에 저장 — toggleStar 참고
 let homonymIndex = null;     // packs/homonyms.json — 정답 카드 「다른 뜻」 (ensureHomonyms)
+let synonymIndex = null;     // packs/synonyms.json — 'pos|ko' → 근의어 묶음 번호 (ensureSynonyms, pickDistractors)
 let bestStreak = 0;
 let currentUserEmail = null; // Firebase 로그인 이메일 (데모 모드면 null)
 let currentUid = null;       // Firestore 문서 키. 이메일 평문을 키로 쓰지 않는다
@@ -3672,7 +3677,35 @@ async function renderStarred(){
   await ensureSheetUnits();
   if(currentUid && starred.size) await ensureCustomWords();
   const list = starredWords();
-  if(!list.length){ renderReviewEmpty('starred'); return; }
+  if(!list.length){
+    renderReviewEmpty('starred');
+    // 목록은 지금 레벨만 보여 준다. 다른 레벨에서 고른 별표가 있으면 「없음」만 보고 지워진 줄 알았다 —
+    // 어느 레벨에 몇 개 있는지 알리고 그 레벨로 가는 버튼을 단다. 팩은 별표가 남아 있을 때만 받는다
+    if(!starred.size) return;
+    const here = normalizePackLevel(currentPackLevel);
+    const found = [];
+    for(const lv of ['A','B','C']){
+      if(lv === here) continue;
+      let pack;
+      try{ pack = await loadPack(lv); }catch(e){ continue; }
+      const n = (pack.units || []).reduce((a, u) =>
+        a + (u.words || []).filter(pw => starred.has(pw.id)).length, 0);
+      if(n) found.push({ lv, n, name: lv === 'B' ? L.levelB : lv === 'C' ? L.levelC : L.levelA });
+    }
+    const sub = app.querySelector('.result .score');
+    const row = app.querySelector('.result .btn-row');
+    if(!found.length || !sub || !row) return;
+    // 「아직 없음」 문구를 그대로 두면 바로 아래 「N개 있음」과 모순된다 — 안내로 바꾼다
+    sub.textContent = found.map(f => L.starOtherLevel(f.n, f.name)).join(' ');
+    found.slice().reverse().forEach(f=>{
+      const btn = document.createElement('button');
+      btn.className = 'btn';
+      btn.textContent = L.starGoLevel(f.name);
+      btn.onclick = async ()=>{ await switchPackLevel(f.lv); renderStarred(); };
+      row.prepend(btn);
+    });
+    return;
+  }
   // 상태 태그(학습 중·외움)가 맞게 보이도록 별표 단어가 있는 유닛 진도를 읽는다. 퀴즈 시작 때도 어차피 읽는다
   try{
     await Promise.all([...new Set(list.map(unitIdForWord))].map(id => loadUnit(id)));
@@ -3846,7 +3879,12 @@ function pickDistractors(w, allWords, field, answer, need, meaningField){
   (meansOfKo.get(w.quizKo) || []).forEach(m => takenMean.add(m));
   const out = [];
   // 철자가 같은 다른 단어(이 = this/tooth)는 뺀다. 「이」의 뜻으로 tooth 가 오답 보기에 나오면 정답이 2개다
-  const rest = allWords.filter(x=>x.wordId!==w.wordId && x[field] && !(x.quizKo && x.quizKo===w.quizKo));
+  // 근의어 묶음(그러나 cependant / 하지만 néanmoins)도 뺀다. 뜻 글자가 달라 위의 겹침 검사로는 안 걸리고,
+  // 품사가 같아 오히려 먼저 뽑혔다 (2026-12-09 실사용에서 「cependant」 문제에 둘 다 보기로 나옴)
+  const synOf = x => synonymIndex ? synonymIndex.get(x.pos + '|' + x.ko) : undefined;
+  const wSyn = synOf(w);
+  const rest = allWords.filter(x=>x.wordId!==w.wordId && x[field] && !(x.quizKo && x.quizKo===w.quizKo)
+    && !(wSyn !== undefined && synOf(x) === wSyn));
 
   // 정답만 유독 길거나 짧으면 뜻을 몰라도 골라지므로 길이가 비슷한 후보를 우선한다
   const nearestByLength = list => [...list].sort((a,b)=>
@@ -3918,7 +3956,7 @@ function composeSession(sourceWords, size=SESSION_SIZE, nOpt=2){
 async function startQuiz(sourceWords, fromUnit=false){
   if(guestWallDue()){ renderGuestWall(()=>startQuiz(sourceWords, fromUnit)); return; }
   if(currentUnitId === 'custom') await ensureCustomWords();
-  await ensureHomonyms();
+  await Promise.all([ensureHomonyms(), ensureSynonyms()]);
   document.onkeydown = null;
   review = null;
   let pool = sourceWords || currentUnitWords();
@@ -4014,6 +4052,24 @@ async function ensureHomonyms(){
     clearTimeout(timer);
   }catch(e){ console.error('동음이의어 색인 로딩 실패:', e); }
   if(!homonymIndex) homonymIndex = {};
+}
+
+/* 근의어 묶음 (packs/synonyms.json). ensureHomonyms 와 같은 방식 — 정적 파일, 실패해도 퀴즈는 그대로
+   (근의어를 안 거를 뿐). 실패하면 빈 색인으로 두고 다시 받지 않는다. */
+async function ensureSynonyms(){
+  if(synonymIndex) return;
+  const idx = new Map();
+  try{
+    const ctrl = new AbortController();
+    const timer = setTimeout(()=>ctrl.abort(), 4000);
+    const res = await fetch('packs/synonyms.json', {signal: ctrl.signal});
+    clearTimeout(timer);
+    if(res.ok){
+      const data = await res.json();
+      (data.groups || []).forEach((g, i) => (g.ko || []).forEach(ko => idx.set(g.pos + '|' + ko, i)));
+    }
+  }catch(e){ console.error('근의어 묶음 로딩 실패:', e); }
+  synonymIndex = idx;
 }
 
 /* 정답 카드의 「다른 뜻」 (알리손 피드백 ⑤) — 눈 = eye 일 때 snow 처럼, 같은 철자의 다른 뜻.
