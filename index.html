@@ -350,6 +350,21 @@ body{
   .word-row .ko{flex:1 1 100%}
   .word-row .mean{flex:1 1 100%}
 }
+
+/* 사이트(cours.blablakorea.fr) 안에 들어갔을 때만: 흰 바탕, 사이트 색, 모서리 16px */
+html.embed{
+  --bg:#FFFFFF;--bg-grad-1:#FFFFFF;--bg-grad-2:#FFFFFF;
+  --surface:#FFFFFF;--surface-raised:#F7EAF0;--surface-sunken:#F7EAF0;
+  --text:#39343D;--border:#E8D3DE;
+  --accent:#A25379;--accent-strong:#3D0022;--focus-ring:#A25379;
+  --nav-bg:rgba(255,255,255,.95);
+}
+html.embed body{background:#FFFFFF}
+html.embed .card{background:var(--surface)}
+html.embed .card,html.embed .btn,html.embed .save-warning,html.embed .google-btn,html.embed .guest-note,
+html.embed .stat,html.embed .menu-btn,html.embed .word-row,html.embed .flash .face,html.embed .opt,
+html.embed .answer-card,html.embed .field input,html.embed .field textarea,html.embed .result .earned{border-radius:16px}
+html.embed #dateFilter{border-radius:16px!important}
 </style>
 </head>
 <body>
