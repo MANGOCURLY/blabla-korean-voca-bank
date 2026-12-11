@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>if(window.self!==window.top)document.documentElement.classList.add("embed");</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <!-- CSP: GitHub Pages는 커스텀 HTTP 헤더를 못 쓰므로 meta 태그로 넣는다.
@@ -83,6 +84,8 @@ body{
 .kr{font-family:"Apple SD Gothic Neo","Malgun Gothic","Segoe UI",sans-serif}
 
 .wrap{max-width:640px;margin:0 auto;padding:20px 18px calc(90px + env(safe-area-inset-bottom));position:relative}
+/* 다른 사이트 안에 들어갔을 때(iframe)는 넓은 화면에서 폭을 넓힌다 */
+@media (min-width:760px){html.embed .wrap{max-width:880px;padding-left:28px;padding-right:28px}html.embed .btn.next-fixed{max-width:824px}}
 
 /* ---------- top bar ---------- */
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
